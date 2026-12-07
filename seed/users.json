@@ -1,0 +1,26 @@
+[
+ {
+  "username": "admin",
+  "name": "Admin",
+  "role": "admin",
+  "hash": "169de27f77d9188637b08e3b7c608607:a4c4ed6e9dd5cf294c8bb64e78fbb35248eb2627e190d5bee37100a88adcf48e76480dba20ba6265bce971e3543a664374084e86e18432228b4fb26bcd08297b"
+ },
+ {
+  "username": "karim",
+  "name": "Karim",
+  "role": "user",
+  "hash": "07d641efbb702321fc5049769adeca1f:d72ea24f4270fe3063871fa579c4615939404b5c809592cb9056afe7910513564a76b3b41f3044b031848b58bd6d9c94d934e18d7641e403d9ccb84cb7f563e3"
+ },
+ {
+  "username": "sid",
+  "name": "Sid",
+  "role": "user",
+  "hash": "a5849dbdbd4e08370cc40d365b5c7a19:159b627420edb89a170fc71e7997dcc73ceed0bfb089e42fa2ab29deee251c393bb47bf441c3831f0634b4e2e7134318147b5a779e4009e515e3a7a4d4a3e88c"
+ },
+ {
+  "username": "yolanda",
+  "name": "Yolanda",
+  "role": "user",
+  "hash": "728d645d540acfdb0e5f4eff53b28da5:735bb9647fb7cbcbe801c6a3786d841067f5392eba6e76fd0830985caa6a0d4ea757f7511b596a2f321579fe2c47afcdecf8756891cdb37444dc4b3552be3623"
+ }
+]
