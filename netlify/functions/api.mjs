@@ -2,6 +2,7 @@
 import crypto from "node:crypto";
 import { getStore } from "@netlify/blobs";
 import seedData from "../../seed/seed.json" with { type: "json" };
+import seedMctn from "../../seed/mctn.json" with { type: "json" };
 import seedUsers from "../../seed/users.json" with { type: "json" };
 
 const DAY = 86400000;
@@ -65,6 +66,25 @@ export function makeHandler(store, now = () => Date.now()) {
     return { ev, pdr };
   }
   const callsKey = (u) => "calls_" + u;
+
+  // ---------- family lines (MCTN) ----------
+  async function mctn() {
+    let m = await get("mctn");
+    if (!m) { m = seedMctn; await set("mctn", m); }
+    return m;
+  }
+  // A line number below the highest one on file must exist; if it is not in the file it is Non-Spacetel.
+  // Nothing is claimed about numbers above the highest one.
+  function familyFor(m, ban, ctn) {
+    const list = ban && Object.hasOwn(m.bans, ban) ? m.bans[ban] : null;
+    if (!list) return { found: false };
+    const max = Math.max(0, ...list.map(([, r]) => r));
+    const unranked = list.filter(([, r]) => !r).map(([c]) => c);
+    const slots = [];
+    for (let n = 1; n <= max; n++) slots.push({ line: n, ctns: list.filter(([, r]) => r === n).map(([c]) => c) });
+    return { found: true, max, slots, unranked, selfListed: list.some(([c]) => c === ctn) };
+  }
+  const withFamily = (m, r) => ({ ...r, family: familyFor(m, r.ban, r.ctn) });
 
   // ---------- suggestion pool ----------
   function buildCustomers(ev, pdr) {
@@ -191,7 +211,8 @@ export function makeHandler(store, now = () => Date.now()) {
         let b = await get("batch_" + me.username);
         if (!b || b.expires <= now()) b = await generateBatch(me.username);
         const calls = await get(callsKey(me.username), {});
-        const items = b.items.map((i) => ({ ...i, rec: calls[b.id + ":" + i.ctn] || null }));
+        const fam = await mctn();
+        const items = b.items.map((i) => ({ ...withFamily(fam, i), rec: calls[b.id + ":" + i.ctn] || null }));
         return json({ id: b.id, created: b.created, expires: b.expires, serverNow: now(), poolSize: b.poolSize, items });
       }
 
@@ -210,7 +231,8 @@ export function makeHandler(store, now = () => Date.now()) {
       if (path === "history" && method === "GET") {
         const calls = await get(callsKey(me.username), {});
         const list = Object.values(calls).filter((r) => r.called !== undefined).sort((a, b) => (a.updated < b.updated ? 1 : -1));
-        return json({ items: list });
+        const fam = await mctn();
+        return json({ items: list.map((r) => withFamily(fam, r)) });
       }
 
       if (path === "upsell" && method === "POST") {
@@ -226,7 +248,7 @@ export function makeHandler(store, now = () => Date.now()) {
         };
         r.updated = new Date(now()).toISOString();
         await set(callsKey(me.username), calls);
-        return json({ rec: r });
+        return json({ rec: withFamily(await mctn(), r) });
       }
 
       // ----- admin endpoints -----
@@ -292,7 +314,9 @@ export function makeHandler(store, now = () => Date.now()) {
           const d = decorate(x.latest, x.lastUpgrade, pdr);
           if (!(d.kind === "Upgrade" && !d.upgradeEligible) && !/anonymous/i.test(d.cust)) eligible++;
         }
-        return json({ events: ev.length, customers: c.size, invoices: Object.keys(pdr).length, from: dates[0], to: dates.at(-1), months, eligible });
+        const fam = await mctn();
+        const mc = { files: fam.meta.files, uploaded: fam.meta.uploaded, bans: Object.keys(fam.bans).length, lines: Object.values(fam.bans).reduce((n, l) => n + new Set(l.map((x) => x[0])).size, 0) };
+        return json({ mctn: mc, events: ev.length, customers: c.size, invoices: Object.keys(pdr).length, from: dates[0], to: dates.at(-1), months, eligible });
       }
       if (path === "admin/upload" && method === "POST") {
         const { ev, pdr } = await dataset();
@@ -313,6 +337,20 @@ export function makeHandler(store, now = () => Date.now()) {
           await set("pdr", pdr);
         }
         return json({ added, updated, invoices: inv });
+      }
+
+      // A new MCTN upload replaces the previous one: it is a snapshot of the lines as they stand.
+      if (path === "admin/upload-mctn" && method === "POST") {
+        const bans = Object.create(null);
+        let rows = 0;
+        for (const [ban, list] of Object.entries(body.bans || {})) {
+          if (!/^\d{6,15}$/.test(ban) || !Array.isArray(list)) continue;
+          const ok = list.filter((x) => Array.isArray(x) && /^\d{10}$/.test(x[0]) && Number.isInteger(x[1]) && x[1] >= 0 && x[1] <= 30);
+          if (ok.length) { bans[ban] = ok.map((x) => [x[0], x[1]]); rows += ok.length; }
+        }
+        if (!rows) return fail("No usable BAN and CTN rows found. The previous MCTN data is unchanged.");
+        await set("mctn", { meta: { files: (body.files || []).map((f) => String(f).slice(0, 120)).slice(0, 12), uploaded: new Date(now()).toISOString() }, bans });
+        return json({ bans: Object.keys(bans).length });
       }
 
       if (path === "admin/calls" && method === "GET") {

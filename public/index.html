@@ -135,6 +135,19 @@ dl.meta{margin-left:0}
 .filters{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px}
 .filters .in{margin:0;width:auto;flex:1 1 200px}
 
+.fam{border:2px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:14px}
+.fam h4{margin:0 0 8px;font-family:var(--display);font-size:16px}
+.lines{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px}
+.ln{border-radius:10px;padding:8px 12px;background:var(--violet-s);border:2px solid transparent}
+.ln.self{background:#fff;border-color:var(--violet)}
+.ln.non{background:#fff;border:2px dashed var(--pink);color:#C21F5B}
+.ln.unk{background:var(--canvas);color:var(--ink2)}
+.ln small{display:block;font-weight:600;font-size:12.5px}
+.ln b,.ln a{display:block;font-weight:700;color:inherit}
+.fam p{margin:8px 0 0}
+.uploads{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;align-items:start}
+.uploads .panel{margin:0}
+.drop{display:block}
 /* admin */
 .grid4{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;margin-bottom:20px}
 .kpi{background:var(--card);border-radius:var(--r);padding:16px 18px;border-top:6px solid var(--c)}
@@ -286,6 +299,20 @@ function metaBlock(it){
     <div><dt>Sales person</dt><dd>${esc(it.rep)}</dd></div><div><dt>Device</dt><dd>${esc(it.device||'—')}</dd></div>
     <div><dt>Invoice</dt><dd>${esc(it.inv)}</dd></div></dl>`;
 }
+function familyBlock(it){
+  const f=it.family;
+  const box=body=>`<section class="fam"><h4>Family lines on BAN ${esc(it.ban||'—')}</h4>${body}</section>`;
+  if(!f||!f.found) return box(`<div class="savedline">This BAN is not in the MCTN file, so its other lines are unknown.</div>`);
+  const num=c=>`<a href="tel:${esc(c)}">${esc(phone(c))}</a>`;
+  const card=(label,c)=>`<div class="ln ${c===it.ctn?'self':''}"><small>${label}${c===it.ctn?' (this callback)':''}</small>${num(c)}</div>`;
+  const gap = f.unranked.length ? ['unk','Not confirmed'] : ['non','Non-Spacetel'];
+  const cells=f.slots.map(s=>s.ctns.length ? s.ctns.map(c=>card('Line '+s.line,c)).join('') : `<div class="ln ${gap[0]}"><small>Line ${s.line}</small><b>${gap[1]}</b></div>`).join('')
+    + f.unranked.map(c=>card('Line number not given',c)).join('');
+  const notes=[];
+  if(!f.selfListed) notes.push(`${phone(it.ctn)} itself is not listed under this BAN in the MCTN file. Confirm its status with the customer.`);
+  if(f.max) notes.push(`There may or may not be lines after line ${f.max}.`);
+  return box(`<div class="lines">${cells}</div>${notes.map(n=>`<p class="savedline">${esc(n)}</p>`).join('')}`);
+}
 function statusBadges(r){
   if(!r) return '';
   const b=[];
@@ -309,7 +336,7 @@ function cardToday(it){
   return `<article class="cb ${it.kind==='Upgrade'?'upg':'act'} ${r?'done':''}" data-ctn="${it.ctn}">
     <div class="cbhead"><div><div class="cbname">${esc(it.cust)}</div><a class="cbnum" href="tel:${esc(it.ctn)}">${esc(phone(it.ctn))}</a></div>
       <div class="badges"><span class="badge ${it.kind==='Upgrade'?'b-upg':'b-act'}">${it.kind==='Upgrade'?'Upgrade':'Activation'} · ${esc(it.prod)}</span>${statusBadges(r)}</div></div>
-    ${metaBlock(it)}${moneyRow(it)}${pitchChips(it)}
+    ${metaBlock(it)}${familyBlock(it)}${moneyRow(it)}${pitchChips(it)}
     <div class="stepsbox">${stepsHTML(it.ctn,d)}</div>
     ${r?`<div class="savedline" style="margin-top:8px">Saved ${esc(fmtDT(r.updated))}</div>`:''}
   </article>`;
@@ -370,6 +397,7 @@ function histCard(r){
     <div class="badges"><span class="badge ${r.kind==='Upgrade'?'b-upg':'b-act'}">${esc(r.prod)}</span>${statusBadges(r)}</div></div>
    <dl class="meta"><div><dt>BAN</dt><dd>${esc(r.ban)}</dd></div><div><dt>Originally sold</dt><dd>${esc(fmtDate(r.sold))}</dd></div><div><dt>Store</dt><dd>${esc(store(r.store))}</dd></div><div><dt>Last updated</dt><dd>${esc(fmtDT(r.updated))}</dd></div></dl>
    ${r.notes?`<div class="savedline" style="margin-bottom:8px">Call notes: ${esc(r.notes)}</div>`:''}
+   ${familyBlock(r)}
    <div class="upsell"><h4>What did you sell this customer?</h4>
     <div class="ugrid">
      <div><label>New activations</label><input type="number" min="0" max="99" data-f="newActivation" value="${u.newActivation||0}"></div>
@@ -444,7 +472,6 @@ async function adminTeam(){
 }
 
 /* ---- data upload (parsed in the browser) ---- */
-let upFiles=[];
 const sv = v => v==null ? '' : (v instanceof Date ? v.toISOString() : String(v).trim());
 function normHead(row){ const o={}; for(const k in row) o[k.trim().toLowerCase()]=row[k]; return o; }
 function toISO(v){
@@ -460,6 +487,11 @@ async function parseFile(file){
   for(const name of wb.SheetNames){
     const rows=XLSX.utils.sheet_to_json(wb.Sheets[name],{defval:''}); if(!rows.length) continue;
     const h=Object.keys(rows[0]).map(x=>x.trim().toLowerCase());
+    if(h.includes('ban')&&h.includes('ctn')&&h.includes('sub-rank')){
+      const pairs=[]; for(const r0 of rows){ const r=normHead(r0); const ban=sv(r['ban']), ctn=sv(r['ctn']); if(!/^\d{6,15}$/.test(ban)||!/^\d{10}$/.test(ctn)) continue;
+        pairs.push([ban,ctn,parseInt(r['sub-rank'],10)||0]); }
+      return {kind:'mctn',name:file.name,rows:rows.length,pairs};
+    }
     if(h.includes('invoice #')&&h.includes('product name')&&h.includes('sold on')){
       const ev=[]; for(const r0 of rows){ const r=normHead(r0); const prod=sv(r['product name']); if(!KEEP.includes(prod)) continue;
         const sold=toISO(r['sold on']), ctn=sv(r['tracking #']); if(!sold||!ctn) continue;
@@ -474,30 +506,64 @@ async function parseFile(file){
       return {kind:'pdr',name:file.name,rows:rows.length,pdr,invoices:Object.keys(pdr).length};
     }
   }
-  throw new Error(`${file.name}: not recognized as a Vendor Rebate History or Sales by Product report.`);
+  throw new Error(`${file.name}: not recognized as a VRH, PDR or MCTN report.`);
+}
+const SLOTS={
+  vrh:{title:'Vendor Rebate History (VRH)',help:'Activations and upgrades. Records already on file are updated, not duplicated.',button:'Add VRH data'},
+  pdr:{title:'Sales by Product (PDR)',help:'Fees and accessories, matched by invoice. Use the same months as the VRH.',button:'Add PDR data'},
+  mctn:{title:'MCTN',help:'Family lines by BAN, CTN and Sub-Rank. Each upload replaces the previous MCTN data, so choose all current files together.',button:'Replace MCTN data'}
+};
+function combineLines(files){
+  const m={};
+  for(const f of files) for(const [ban,ctn,rank] of f.pairs) ((m[ban] ||= {})[ctn] ||= new Set()).add(rank);
+  const out={};
+  for(const ban in m) out[ban]=Object.entries(m[ban]).flatMap(([ctn,set])=>{ const r=[...set].filter(Boolean); return (r.length?r:[0]).map(n=>[ctn,n]); });
+  return out;
+}
+async function sendFiles(kind,files,progress){
+  if(kind==='mctn'){ progress('Saving lines…'); const r=await api('admin/upload-mctn','POST',{bans:combineLines(files),files:files.map(f=>f.name)}); return `MCTN data replaced: ${r.bans.toLocaleString()} BANs.`; }
+  let added=0,upd=0,inv=0;
+  for(const f of files){
+    if(kind==='vrh'){ for(let i=0;i<f.events.length;i+=1200){ progress(`Adding records ${Math.min(i+1200,f.events.length)}/${f.events.length}…`); const r=await api('admin/upload','POST',{events:f.events.slice(i,i+1200)}); added+=r.added; upd+=r.updated; } }
+    else { const ks=Object.keys(f.pdr); for(let i=0;i<ks.length;i+=1200){ progress(`Matching invoices ${Math.min(i+1200,ks.length)}/${ks.length}…`); const part={}; ks.slice(i,i+1200).forEach(k=>part[k]=f.pdr[k]); const r=await api('admin/upload','POST',{pdr:part}); inv+=r.invoices; } }
+  }
+  return kind==='vrh' ? `Done. ${added.toLocaleString()} new records, ${upd.toLocaleString()} updated.` : `Done. ${inv.toLocaleString()} invoices matched.`;
+}
+function uploadSlot(kind){
+  const S=SLOTS[kind], el=document.getElementById('slot-'+kind), q=s=>el.querySelector(s);
+  el.innerHTML=`<h3>${S.title}</h3><p>${S.help}</p><p class="savedline" data-status></p>
+    <label class="drop" tabindex="0">Drop ${kind.toUpperCase()} files here or click to choose<input type="file" accept=".xlsx,.xls" multiple class="hidden"></label>
+    <div class="filelist"></div><div data-msg></div><button class="btn" disabled>${S.button}</button>`;
+  let files=[];
+  const dz=q('.drop'), inp=q('input'), list=q('.filelist'), msg=q('[data-msg]'), btn=q('button');
+  const draw=()=>{ list.innerHTML=files.map(f=>`<div class="file"><b>${esc(f.name)}</b><span>${f.kind==='vrh'?f.events.length.toLocaleString()+' records':f.kind==='pdr'?f.invoices.toLocaleString()+' invoices':f.pairs.length.toLocaleString()+' line rows'}</span></div>`).join(''); btn.disabled=!files.length; };
+  const add=async chosen=>{ msg.innerHTML=''; for(const file of chosen){ try{
+        msg.insertAdjacentHTML('beforeend',`<p data-reading>Reading ${esc(file.name)}…</p>`); await new Promise(r=>setTimeout(r,30));
+        const p=await parseFile(file);
+        if(p.kind!==kind) throw new Error(`${file.name} is a ${p.kind.toUpperCase()} file. Use the ${p.kind.toUpperCase()} upload box.`);
+        files=files.filter(x=>x.name!==p.name); files.push(p);
+      }catch(e){ msg.insertAdjacentHTML('beforeend',`<div class="err">${esc(e.message)}</div>`); }
+      msg.querySelector('[data-reading]')?.remove(); } inp.value=''; draw(); };
+  inp.onchange=e=>add([...e.target.files]);
+  dz.onkeydown=e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); inp.click(); } };
+  ['dragover','dragenter'].forEach(x=>dz.addEventListener(x,e=>{e.preventDefault();dz.classList.add('over')}));
+  ['dragleave','drop'].forEach(x=>dz.addEventListener(x,e=>{e.preventDefault();dz.classList.remove('over')}));
+  dz.addEventListener('drop',e=>add([...e.dataTransfer.files]));
+  btn.onclick=async()=>{ btn.disabled=true;
+    try{ const done=await sendFiles(kind,files,t=>btn.textContent=t); msg.innerHTML=`<div class="okmsg">${esc(done)}</div>`; files=[]; draw(); await dataStatus(); }
+    catch(e){ msg.innerHTML=`<div class="err">${esc(e.message)}</div>`; btn.disabled=false; }
+    btn.textContent=S.button; };
+}
+async function dataStatus(){
+  const d=await api('admin/data'), set=(k,t)=>{ const e=document.querySelector(`#slot-${k} [data-status]`); if(e) e.textContent=t; };
+  set('vrh',`On file: ${d.events.toLocaleString()} records, ${fmtDate(d.from)} to ${fmtDate(d.to)}.`);
+  set('pdr',`On file: ${d.invoices.toLocaleString()} invoices.`);
+  set('mctn',`On file: ${d.mctn.lines.toLocaleString()} lines on ${d.mctn.bans.toLocaleString()} BANs, from ${d.mctn.files.join(', ')}.`);
 }
 async function adminData(){
-  const d=await api('admin/data');
-  main().innerHTML=`
-   <div class="panel"><h3>Add customer data</h3>
-    <p>Drop the Vendor Rebate History report (VRH) and the Sales by Product report (PDR) for the same months. You can add one month or several at once. Records already on file are updated, not duplicated.</p>
-    <p class="savedline">Currently on file: ${d.events.toLocaleString()} records from ${esc(fmtDate(d.from))} to ${esc(fmtDate(d.to))}.</p>
-    <label class="drop" id="dz" for="fi">Drop Excel files here or click to choose</label><input id="fi" type="file" accept=".xlsx,.xls" multiple class="hidden">
-    <div id="fl2" class="filelist"></div><div id="um"></div>
-    <button class="btn" id="go" disabled>Add to database</button></div>`;
-  upFiles=[]; const fl=document.getElementById('fl2'), um=document.getElementById('um'), go=document.getElementById('go');
-  const draw=()=>{ fl.innerHTML=upFiles.map(f=>`<div class="file"><span><b>${f.kind==='vrh'?'Vendor Rebate History':'Sales by Product'}</b> · ${esc(f.name)}</span><span>${f.kind==='vrh'?f.events.length.toLocaleString()+' activation/upgrade records':f.invoices.toLocaleString()+' invoices with fees or accessories'}</span></div>`).join(''); go.disabled=!upFiles.length; };
-  const add=async files=>{ um.innerHTML=''; for(const f of files){ try{ const p=await parseFile(f); upFiles=upFiles.filter(x=>x.name!==p.name); upFiles.push(p); }catch(e){ um.innerHTML+=`<div class="err">${esc(e.message)}</div>`; } } draw(); };
-  fi.onchange=e=>add([...e.target.files]);
-  const dz=document.getElementById('dz'); ['dragover','dragenter'].forEach(x=>dz.addEventListener(x,e=>{e.preventDefault();dz.classList.add('over')})); ['dragleave','drop'].forEach(x=>dz.addEventListener(x,e=>{e.preventDefault();dz.classList.remove('over')})); dz.addEventListener('drop',e=>add([...e.dataTransfer.files]));
-  go.onclick=async()=>{ go.disabled=true; let added=0,upd=0,inv=0;
-    try{
-      for(const f of upFiles){
-        if(f.kind==='vrh'){ for(let i=0;i<f.events.length;i+=1200){ go.textContent=`Adding records ${Math.min(i+1200,f.events.length)}/${f.events.length}…`; const r=await api('admin/upload','POST',{events:f.events.slice(i,i+1200)}); added+=r.added; upd+=r.updated; } }
-        else { const ks=Object.keys(f.pdr); for(let i=0;i<ks.length;i+=1200){ go.textContent=`Matching invoices ${Math.min(i+1200,ks.length)}/${ks.length}…`; const part={}; ks.slice(i,i+1200).forEach(k=>part[k]=f.pdr[k]); const r=await api('admin/upload','POST',{pdr:part}); inv+=r.invoices; } }
-      }
-      um.innerHTML=`<div class="okmsg">Done. ${added.toLocaleString()} new records, ${upd.toLocaleString()} updated, ${inv.toLocaleString()} invoices matched.</div>`; upFiles=[]; draw(); go.textContent='Add to database';
-    }catch(e){ um.innerHTML=`<div class="err">${esc(e.message)}</div>`; go.disabled=false; go.textContent='Add to database'; } };
+  main().innerHTML=`<div class="uploads">${Object.keys(SLOTS).map(k=>`<div class="panel" id="slot-${k}"></div>`).join('')}</div>`;
+  Object.keys(SLOTS).forEach(uploadSlot);
+  await dataStatus();
 }
 async function adminLog(){
   main().innerHTML='<div class="empty">Loading…</div>';
